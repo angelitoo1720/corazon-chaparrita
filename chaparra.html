@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>I love you - Chaparrita</title>
+    <!-- Fuente cursiva elegante de Google Fonts para el centro del corazón -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap" rel="stylesheet">
+    <!-- Cargamos Tailwind CSS para el diseño responsivo y minimalista del botón -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Reseteo básico para asegurar pantalla completa sin barras de desplazamiento */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            background-color: #000000;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body class="bg-black relative">
+
+    <!-- Lienzo principal donde se dibuja el corazón -->
+    <canvas id="heartCanvas"></canvas>
+
+    <!-- Botón minimalista en la esquina inferior derecha para reiniciar la animación -->
+    <button 
+        id="replayBtn" 
+        class="fixed bottom-5 right-5 z-10 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 active:bg-white/30 text-[#ffb6c1] text-xs font-medium tracking-wider uppercase border border-[#ffb6c1]/30 backdrop-blur-sm transition-all duration-300 cursor-pointer shadow-lg"
+        title="Volver a dibujar el corazón"
+    >
+        Repetir
+    </button>
+
+    <script>
+        /**
+         * Configuración y lógica de dibujo del corazón paramétrico
+         * Replica el comportamiento de Python Turtle en HTML5 Canvas
+         */
+        const canvas = document.getElementById('heartCanvas');
+        const ctx = canvas.getContext('2d');
+        const replayBtn = document.getElementById('replayBtn');
+
+        // Lista precalculada de todos los puntos a dibujar en orden
+        let points = [];
+        let currentIndex = 0;
+        let animationFrameId = null;
+        let pulseStartTime = null;
+
+        // Parámetros visuales idénticos al script de Python
+        const TEXT_CONTENT = "I love you";
+        const TEXT_COLOR = "#ffb6c1";
+        const TEXT_FONT = "bold 8px Arial";
+        const POINTS_PER_FRAME = 3; // Controla la velocidad de dibujo (3 palabras por fotograma)
+
+        // Parámetros para el texto central "Chaparrita"
+        const CENTER_WORD = "Chaparrita";
+        const CENTER_TEXT_COLOR = "#ffd1dc";
+        const CENTER_GLOW_COLOR = "#ffb6c1";
+
+        /**
+         * Genera la secuencia exacta de coordenadas usando las ecuaciones paramétricas originales
+         */
+        function generateHeartPoints() {
+            points = [];
+            // Bucle exterior: scale desde 11 hasta 16 (inclusive, igual que range(11, 17) en Python)
+            for (let scale = 11; scale <= 16; scale++) {
+                // Bucle interior: i desde 0 hasta 119 (igual que range(120) en Python)
+                for (let i = 0; i < 120; i++) {
+                    const angle = i * (Math.PI * 2) / 120;
+
+                    const x = 16 * Math.pow(Math.sin(angle), 3) * scale;
+                    // Nota: El signo negativo de y se aplica aquí o al proyectar en canvas
+                    const y = (
+                        13 * Math.cos(angle) -
+                        5 * Math.cos(2 * angle) -
+                        2 * Math.cos(3 * angle) -
+                        Math.cos(4 * angle)
+                    ) * scale;
+
+                    points.push({ x, y });
+                }
+            }
+        }
+
+        /**
+         * Calcula el factor de ajuste (fit) y el centro del canvas para que el corazón
+         * siempre quepa completo en cualquier pantalla (móvil, tablet o escritorio).
+         */
+        function getViewportMetrics() {
+            const width = canvas.width / (window.devicePixelRatio || 1);
+            const height = canvas.height / (window.devicePixelRatio || 1);
+
+            const centerX = width / 2;
+            // Desplazamos ligeramente el centro hacia arriba porque el corazón paramétrico
+            // se extiende un poco más hacia abajo que hacia arriba
+            const centerY = height / 2 - (height * 0.03);
+
+            // Dimensiones máximas aproximadas del corazón en unidades matemáticas (cuando scale = 16):
+            // Ancho máximo ~ 512 unidades, Alto máximo ~ 480 unidades.
+            // Añadimos margen para que el texto no toque los bordes de la pantalla.
+            const maxHeartWidth = 560;
+            const maxHeartHeight = 540;
+
+            const scaleX = width / maxHeartWidth;
+            const scaleY = height / maxHeartHeight;
+
+            // Usamos el factor menor para mantener la proporción exacta sin recortes,
+            // limitando a 1.15 máximo en pantallas grandes para conservar la estética original.
+            const fit = Math.min(scaleX, scaleY, 1.15);
+
+            return { width, height, centerX, centerY, fit };
+        }
+
+        /**
+         * Dibuja una sola instancia del texto en las coordenadas transformadas al canvas
+         */
+        function drawSingleWord(point, metrics) {
+            const drawX = metrics.centerX + point.x * metrics.fit;
+            // En Canvas el eje Y crece hacia abajo, por eso restamos (point.y * fit)
+            const drawY = metrics.centerY - point.y * metrics.fit;
+
+            ctx.fillStyle = TEXT_COLOR;
+            ctx.font = TEXT_FONT;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(TEXT_CONTENT, drawX, drawY);
+        }
+
+        /**
+         * Dibuja la palabra "Chaparrita" en el centro hueco del corazón con brillo neón,
+         * aparición suave (fade-in) y un latido elegante al finalizar el contorno.
+         */
+        function drawCenterText(metrics, progress, pulseScale) {
+            // Aparece suavemente a partir del 15% de progreso y llega a opacidad total al 85%
+            const fadeProgress = Math.min(1, Math.max(0, (progress - 0.15) / 0.7));
+            if (fadeProgress <= 0) return;
+
+            ctx.save();
+
+            // Ubicamos el texto justo en el centro óptico del hueco del corazón
+            const textX = metrics.centerX;
+            const textY = metrics.centerY + (18 * metrics.fit);
+
+            ctx.translate(textX, textY);
+            ctx.scale(pulseScale, pulseScale);
+
+            // Tamaño proporcional al corazón para que nunca choque con los bordes internos
+            const fontSize = Math.max(24, Math.round(44 * metrics.fit));
+            ctx.font = `${fontSize}px 'Great Vibes', cursive`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+
+            ctx.globalAlpha = fadeProgress;
+            ctx.fillStyle = CENTER_TEXT_COLOR;
+
+            // Brillo neón suave en capas
+            ctx.shadowColor = CENTER_GLOW_COLOR;
+            ctx.shadowBlur = 16 * metrics.fit;
+            ctx.fillText(CENTER_WORD, 0, 0);
+
+            // Segunda pasada sutil para intensificar el centro luminoso
+            ctx.shadowBlur = 6 * metrics.fit;
+            ctx.fillText(CENTER_WORD, 0, 0);
+
+            ctx.restore();
+        }
+
+        /**
+         * Renderiza un fotograma completo (fondo, palabras del contorno acumuladas y texto central)
+         */
+        function renderScene(timestamp) {
+            const dpr = window.devicePixelRatio || 1;
+            const width = canvas.width / dpr;
+            const height = canvas.height / dpr;
+            const metrics = getViewportMetrics();
+
+            // Limpiamos el lienzo con negro puro
+            ctx.fillStyle = "#000000";
+            ctx.fillRect(0, 0, width, height);
+
+            // Dibujamos todas las frases "I love you" acumuladas hasta el punto actual
+            for (let j = 0; j < currentIndex && j < points.length; j++) {
+                drawSingleWord(points[j], metrics);
+            }
+
+            // Calculamos el progreso general (0 a 1)
+            const progress = points.length > 0 ? currentIndex / points.length : 0;
+
+            // Calculamos el latido sutil una vez que el corazón termina de dibujarse
+            let pulseScale = 1;
+            if (currentIndex >= points.length) {
+                if (!pulseStartTime) pulseStartTime = timestamp || performance.now();
+                const elapsed = ((timestamp || performance.now()) - pulseStartTime) / 1000;
+                // Latido orgánico suave (oscila apenas entre 1.00 y 1.045)
+                const wave = Math.sin(elapsed * 2.6);
+                pulseScale = 1 + 0.022 * (wave + 1);
+            }
+
+            // Dibujamos "Chaparrita" en el centro
+            drawCenterText(metrics, progress, pulseScale);
+        }
+
+        /**
+         * Ajusta la resolución interna del canvas al tamaño de la ventana (soporte Retina/HiDPI)
+         * y redibuja la escena actual si la ventana cambia de tamaño.
+         */
+        function resizeCanvas() {
+            const dpr = window.devicePixelRatio || 1;
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+
+            canvas.width = width * dpr;
+            canvas.height = height * dpr;
+
+            // Escalamos el contexto para que las coordenadas coincidan con píxeles CSS
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+            renderScene(performance.now());
+        }
+
+        /**
+         * Bucle principal de animación paso a paso usando requestAnimationFrame
+         */
+        function animate(timestamp) {
+            if (currentIndex < points.length) {
+                // Avanzamos un pequeño lote de palabras por cada fotograma
+                currentIndex = Math.min(points.length, currentIndex + POINTS_PER_FRAME);
+            }
+
+            renderScene(timestamp);
+            animationFrameId = requestAnimationFrame(animate);
+        }
+
+        /**
+         * Inicia o reinicia la animación desde cero
+         */
+        function startAnimation() {
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+            }
+
+            currentIndex = 0;
+            pulseStartTime = null;
+            resizeCanvas();
+            animationFrameId = requestAnimationFrame(animate);
+        }
+
+        // Eventos de interacción y ventana
+        window.addEventListener('resize', resizeCanvas);
+        replayBtn.addEventListener('click', startAnimation);
+
+        // Inicialización al cargar la página (esperando las fuentes para que la cursiva cargue bien)
+        window.onload = function () {
+            try {
+                generateHeartPoints();
+                if (document.fonts && document.fonts.ready) {
+                    document.fonts.ready.then(() => startAnimation());
+                } else {
+                    startAnimation();
+                }
+            } catch (error) {
+                console.error("Error al iniciar la animación del corazón:", error);
+            }
+        };
+    </script>
+</body>
+</html>
